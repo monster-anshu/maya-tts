@@ -1,0 +1,27 @@
+[project]
+name = "maya-tts"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.165.0",
+    "mlx-audio",
+    "numpy>=2.5.5",
+    "python-multipart>=0.0.34",
+    "scipy>=1.18.1",
+    "soundfile>=0.14.0",
+    "uvicorn>=0.55.0",
+    "websockets>=17.4",
+]
+
+[tool.uv.sources]
+mlx-audio = { git = "https://github.com/Blaizzy/mlx-audio" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

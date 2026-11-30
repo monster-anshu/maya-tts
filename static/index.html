@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maya2 Playground</title>
+<style>
+  :root { --bg:#fafaf7; --fg:#1c1c1a; --muted:#6b6b66; --line:#ddddd6; --accent:#c2410c; --card:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --fg:#ececea; --muted:#9a9a94; --line:#33332f; --accent:#fb923c; --card:#1d1d1b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:13px; }
+  .tabs { display:flex; gap:4px; margin-bottom:12px; }
+  .tabs button { background:none; border:1px solid var(--line); color:var(--fg); padding:6px 14px; border-radius:6px; cursor:pointer; }
+  .tabs button[aria-selected="true"] { border-color:var(--accent); color:var(--accent); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; }
+  textarea, select, input[type=text], input[type=file] { width:100%; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; }
+  textarea { min-height:110px; resize:vertical; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  @media (max-width:560px) { .row, .row3 { grid-template-columns:1fr; } }
+  .tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .tags button { font:12px ui-monospace, monospace; background:none; border:1px dashed var(--line); color:var(--muted); border-radius:4px; padding:2px 6px; cursor:pointer; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .go { margin-top:16px; width:100%; background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px; font:600 15px system-ui; cursor:pointer; }
+  .go:disabled { opacity:.5; cursor:wait; }
+  .err { color:#dc2626; font-size:13px; margin-top:8px; white-space:pre-wrap; }
+  .hist { margin-top:20px; display:flex; flex-direction:column; gap:10px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .item p { margin:0 0 6px; font-size:13px; }
+  .item small { color:var(--muted); }
+  audio { width:100%; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Maya2 Playground</h1>
+  <p class="sub" id="status">Loading…</p>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="tts">Preset voice</button>
+    <button role="tab" aria-selected="false" data-tab="clone">Voice clone</button>
+  </div>
+
+  <form class="card" id="form">
+    <label for="text">Text</label>
+    <textarea id="text" required maxlength="5000">Your order has shipped and will arrive tomorrow. [laughs] Thanks for waiting!</textarea>
+    <div class="tags" id="tags"></div>
+
+    <div class="row">
+      <div><label for="lang">Language</label><select id="lang"></select></div>
+      <div data-for="tts"><label for="voice">Voice</label><select id="voice"></select></div>
+    </div>
+
+    <div data-for="clone" hidden>
+      <label for="ref">Reference audio (3–10 s)</label>
+      <input type="file" id="ref" accept="audio/*">
+      <label for="reftext">Exact transcript of reference</label>
+      <input type="text" id="reftext">
+      <label for="reflang">Reference language</label>
+      <select id="reflang"></select>
+    </div>
+
+    <div class="row3" data-for="tts">
+      <div><label for="temp">Temperature <span id="tempv">0.9</span></label><input type="range" id="temp" min="0" max="1.5" step="0.05" value="0.9"></div>
+      <div><label for="topp">Top-p <span id="toppv">1</span></label><input type="range" id="topp" min="0.05" max="1" step="0.05" value="1"></div>
+      <div><label for="topk">Top-k <span id="topkv">64</span></label><input type="range" id="topk" min="0" max="256" step="1" value="64"></div>
+    </div>
+
+    <label><input type="checkbox" id="norm" checked> Normalize text (numbers, dates…)</label>
+    <button class="go" id="go">Generate</button>
+    <div class="err" id="err" role="alert"></div>
+  </form>
+
+  <div class="hist" id="hist" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let tab = "tts";
+
+fetch("/v1/voices").then(r => r.json()).then(d => {
+  $("voice").innerHTML = d.voices.map(v => `<option>${v}</option>`).join("");
+  const langs = Object.entries(d.languages).map(([c, n]) => `<option value="${c}">${n} (${c})</option>`).join("");
+  $("lang").innerHTML = $("reflang").innerHTML = langs;
+  $("lang").value = $("reflang").value = "en";
+  $("tags").innerHTML = d.emotion_tags.map(t => `<button type="button">${t}</button>`).join("");
+});
+fetch("/health").then(r => r.json()).then(h => {
+  $("status").textContent = `Backend: ${h.backend} · ${h.model}${h.loaded ? "" : " · loads on first request"}`;
+});
+
+$("tags").onclick = e => {
+  if (e.target.tagName !== "BUTTON") return;
+  const t = $("text"), p = t.selectionStart;
+  t.setRangeText(" " + e.target.textContent + " ", p, t.selectionEnd, "end");
+  t.focus();
+};
+for (const id of ["temp", "topp", "topk"]) $(id).oninput = () => $(id + "v").textContent = $(id).value;
+
+document.querySelector(".tabs").onclick = e => {
+  if (!e.target.dataset.tab) return;
+  tab = e.target.dataset.tab;
+  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b === e.target));
+  document.querySelectorAll("[data-for]").forEach(el => el.hidden = el.dataset.for !== tab);
+};
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  $("err").textContent = "";
+  let req;
+  if (tab === "tts") {
+    req = fetch("/v1/audio/speech", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        input: $("text").value, voice: $("voice").value, language: $("lang").value,
+        normalize: $("norm").checked, temperature: +$("temp").value, top_p: +$("topp").value, top_k: +$("topk").value,
+      }),
+    });
+  } else {
+    if (!$("ref").files[0] || !$("reftext").value.trim()) { $("err").textContent = "Reference audio and transcript are required."; return; }
+    const fd = new FormData();
+    fd.append("input", $("text").value); fd.append("language", $("lang").value);
+    fd.append("ref_audio", $("ref").files[0]); fd.append("ref_text", $("reftext").value);
+    fd.append("ref_language", $("reflang").value); fd.append("normalize", $("norm").checked);
+    req = fetch("/v1/audio/clone", {method: "POST", body: fd});
+  }
+  $("go").disabled = true; $("go").textContent = "Generating…";
+  const t0 = performance.now();
+  try {
+    const r = await req;
+    if (!r.ok) throw new Error(await r.text());
+    const url = URL.createObjectURL(await r.blob());
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    const who = tab === "tts" ? $("voice").value : "cloned";
+    const div = document.createElement("div");
+    div.className = "item";
+    div.innerHTML = `<p></p><audio controls autoplay src="${url}"></audio><small>${who} · ${$("lang").value} · ${secs}s · <a href="${url}" download="maya-${Date.now()}.wav">download</a></small>`;
+    div.querySelector("p").textContent = $("text").value;
+    $("hist").prepend(div);
+    $("status").textContent = $("status").textContent.replace(" · loads on first request", "");
+  } catch (err) {
+    $("err").textContent = err.message;
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Generate";
+  }
+};
+</script>
+</body>
+</html>
