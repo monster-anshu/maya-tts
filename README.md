@@ -2,37 +2,94 @@
 
 Inference API and web playground for [Maya2](https://huggingface.co/maya-research/maya2-native): 20 voices, 12 Indian languages, voice cloning.
 
-## Run (Apple Silicon, MLX 8-bit)
+## Architecture
+
+```
+pipecat / clients ──Smallest WS──▶ maya-tts adapter (this repo) ──▶ backend
+                                                                   ├─ Apple Silicon: MLX 8-bit, in-process (dev)
+                                                                   └─ NVIDIA GPU:   maya3.server (official engine)
+```
+
+`MAYA_BACKEND=auto` (the default) picks `mlx` on Apple Silicon and `maya3` everywhere else.
+
+On a GPU, the official `maya3.server` does the heavy lifting, and this service only translates the Smallest protocol to it. `maya3.server` provides:
+- continuous batching with CUDA graphs (224 streams per H100 at TTFA p99 ≤ 300 ms with 0 stalls, by Maya Research's measurements);
+- admission control (`--max-pending`, `--queue-deadline-ms`);
+- slow-consumer and hang-up cancellation, and voice registration.
+
+The adapter keeps no state, so it can run as several processes (`MAYA_WORKERS`).
+
+## Run on an NVIDIA GPU (production)
+
+1. Start the engine. It needs Python 3.10–3.12 and a CUDA 12.8 driver, so give it its own environment:
+
+   ```bash
+   git clone https://github.com/MayaResearch/maya2-native maya3 && cd maya3
+   python3.12 -m venv .venv && . .venv/bin/activate
+   pip install -e ".[server]" --extra-index-url https://download.pytorch.org/whl/cu128
+   python -m maya3.server --ckpt maya-research/maya2-native --host 127.0.0.1 --port 8080 \
+     --max-seats 224 --busy-frac 0.6 --ws-max-contexts 8
+   ```
+
+   For `--max-seats`, see the memory table in the engine's `docs/ENGINE.md`: about 16 GB of GPU memory runs 32 seats, and an H100 runs 224. Wait for `GET :8080/health` to return 200.
+
+2. Start the adapter:
+
+   ```bash
+   uv sync
+   MAYA3_URL=ws://127.0.0.1:8080/v1/tts/stream MAYA_WORKERS=4 HOST=0.0.0.0 MAYA_API_KEY=... uv run main.py
+   ```
+
+On this backend, voices registered with `maya3.server` (`POST :8080/v1/voices`) work as `voice_id`. `/v1/audio/clone` returns 501 here; register the voice instead.
+
+## Run on Apple Silicon (development)
 
 ```bash
 uv sync
 uv run main.py          # http://127.0.0.1:8000 (playground)
 ```
 
-The first request downloads `aruntemme/maya2-native-mlx-8bit` (~3.3 GB).
+The first start downloads `aruntemme/maya2-native-mlx-8bit` (~3.3 GB). The model is loaded and warmed up before the server accepts traffic. On an M4 one stream generates at about real time (RTF ~1.0), and every request shares that one model.
 
-## Run (Linux + NVIDIA CUDA, full model)
+## Configuration (env vars)
 
-The `maya3` engine needs Python 3.10–3.12 and CUDA 12.8, so use a separate environment:
+| Var | Default | Meaning |
+|---|---|---|
+| `MAYA_BACKEND` | `auto` | `auto`, `mlx` or `maya3` |
+| `MAYA3_URL` | `ws://127.0.0.1:8080/v1/tts/stream` | maya3.server WebSocket (maya3 backend) |
+| `MAYA_MLX_MODEL` | `aruntemme/maya2-native-mlx-8bit` | MLX weights (mlx backend) |
+| `HOST` / `PORT` | `127.0.0.1` / `8000` | Bind address |
+| `MAYA_WORKERS` | `1` | Adapter processes (maya3 backend only) |
+| `MAYA_API_KEY` | unset | When set, every API and WebSocket call needs `Authorization: Bearer <key>`. The playground takes it as `/?key=<key>`. |
+| `MAYA_MAX_INFLIGHT` | `4` | Requests per WebSocket generated ahead of the one being sent. Keep it ≤ maya3's `--ws-max-contexts`. |
+| `MAYA_PREBUFFER_MS` | `0` | Audio held back before a request's first chunk. It smooths stalls on barely-real-time hardware but adds that much latency. |
+| `MAYA_MAX_CHARS` | `4000` | Longest accepted text |
+| `MAYA_WARMUP` | `1` | Run one generation at startup (mlx) |
 
-```bash
-pip install "maya3[server] @ git+https://github.com/MayaResearch/maya2-native" \
-  --extra-index-url https://download.pytorch.org/whl/cu128
-pip install fastapi uvicorn soundfile numpy python-multipart
-MAYA_BACKEND=torch python main.py
+## Layout
+
 ```
-
-Env vars: `MAYA_BACKEND` (`mlx` | `torch`), `MAYA_MODEL`, `HOST`, `PORT`.
+main.py                  entry point (uvicorn)
+maya_tts/config.py       settings from env, backend auto-detection
+maya_tts/engine.py       shared request type, input checks, backend factory
+maya_tts/maya3_engine.py GPU backend: client of maya3.server's WebSocket
+maya_tts/mlx_engine.py   Apple Silicon backend: in-process MLX on a dedicated thread
+maya_tts/ws.py           Smallest-compatible WebSocket endpoint (pipelined, in-order replies)
+maya_tts/http.py         REST endpoints + playground
+maya_tts/audio.py        PCM/WAV encoding, streaming resampler (soxr), word-time estimates
+maya_tts/auth.py         optional bearer-token check
+static/index.html        playground
+```
 
 ## API
 
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/` | Playground |
-| GET | `/health` | Backend, model, loaded flag |
+| GET | `/health` | 200 when the backend is ready (maya3: its `/health`), 503 otherwise |
 | GET | `/v1/voices` | Voices, languages, emotion tags |
 | POST | `/v1/audio/speech` | JSON; returns WAV, or raw PCM |
-| POST | `/v1/audio/clone` | Multipart with a 3–10 s reference clip |
+| POST | `/v1/audio/clone` | Multipart with a 3–10 s reference clip (mlx only) |
 
 ```bash
 curl -X POST localhost:8000/v1/audio/speech -H 'Content-Type: application/json' \
@@ -46,7 +103,7 @@ curl -X POST localhost:8000/v1/audio/clone -F input="Hello" -F language=en \
   -F ref_audio=@ref.wav -F ref_text="exact transcript" -F ref_language=en -o clone.wav
 ```
 
-`/v1/audio/speech` fields: `input`, `voice`, `language`, `response_format` (`wav`|`pcm`), `stream`, `normalize`, and the MLX-only `temperature`, `top_p` and `top_k`.
+`/v1/audio/speech` fields: `input`, `voice`, `language`, `response_format` (`wav`|`pcm`), `stream`, `normalize`, and optional `temperature` (0.1–1.5), `top_p` and `top_k`. If you leave them out, the engine's defaults apply.
 
 ### WebSocket (Smallest AI Waves-compatible)
 
@@ -64,13 +121,14 @@ tts = SmallestTTSService(
 - Request: `{"text", "voice_id", "language", "sample_rate", "output_format": "pcm", "word_timestamps"}`. The server ignores `model`, `speed` and `session_id`.
 - Replies: one or more `{"status":"chunk","request_id","data":{"audio":"<base64 s16le>"}}`, then `{"status":"complete","request_id"}`. On failure it sends `{"status":"error","request_id","error"}` instead.
 - With `word_timestamps: true`, `{"status":"word_timestamp","request_id","data":{"word","start","end"}}` messages (in seconds) arrive after the chunks and before `complete`. They are estimates: the audio length is split across the words by character count.
-- Audio is resampled from 24 kHz to `sample_rate` (8000–48000).
+- Audio is resampled from 24 kHz to `sample_rate` (8000–48000) with a streaming resampler, so chunk boundaries don't click.
 - Blank text acts as a keepalive and gets an immediate `complete`.
-- Closing the socket stops generation.
+- Pipelined: each request starts generating as soon as it arrives (up to `MAYA_MAX_INFLIGHT`), so the next sentence is ready when the current one ends. Replies still go out in request order, one request at a time. Closing the socket cancels everything in flight and frees the GPU seats.
+- Each request logs its TTFB (including time queued behind earlier sentences), audio length and RTF (generation time ÷ audio length; above 1.0 the listener hears gaps).
 
 Emotion tags in text (best effort): `[laughs] [sighs] [whispers] [sad] [excited]`.
 
-Requests run one at a time. The API has no authentication, so keep it on localhost.
+Set `MAYA_API_KEY` before exposing the server beyond localhost. Keep `maya3.server` bound to 127.0.0.1: it has no authentication.
 
 ## Test
 
