@@ -89,7 +89,7 @@ def test_health_proxies_upstream(client):
 
 
 def test_stream_maps_protocol(client, upstream):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         ws.send_json({"text": "Hello there", "voice_id": "MyClone", "language": "hi-IN", "sample_rate": 24000})
         replies = collect(ws, 1)
     assert replies[-1]["status"] == "complete"
@@ -100,7 +100,7 @@ def test_stream_maps_protocol(client, upstream):
 
 
 def test_upstream_error_and_pipelining(client):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         for text in ("one", "bad", "three"):
             ws.send_json({"text": text, "voice_id": "Ahana", "language": "en"})
         replies = collect(ws, 3)
@@ -110,7 +110,7 @@ def test_upstream_error_and_pipelining(client):
 
 
 def test_hangup_cancels_upstream_context(client, upstream):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         ws.send_json({"text": "long", "voice_id": "Ahana", "language": "en"})
         ws.receive_json()
     deadline = time.time() + 2

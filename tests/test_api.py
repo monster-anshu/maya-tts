@@ -61,7 +61,7 @@ def test_http_speech_wav(client):
 
 
 def test_ws_stream_resample_and_word_timestamps(client):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         replies = ws_request(ws, text="Hello there friend", sample_rate=16000, word_timestamps=True)
     statuses = [r["status"] for r in replies]
     assert statuses[-1] == "complete" and statuses.count("word_timestamp") == 3
@@ -70,7 +70,7 @@ def test_ws_stream_resample_and_word_timestamps(client):
 
 
 def test_speed_stretches_audio_and_word_times(client):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         replies = ws_request(ws, text="Hello there friend", sample_rate=16000, speed=1.6, word_timestamps=True)
         assert ws_request(ws, text="hi", speed=3)[-1]["error"] == "speed must be 0.5-2.0"
     assert abs(pcm_seconds(replies, 16000) - 1.0) < 0.05  # 1.6 s of audio at 1.6x
@@ -80,7 +80,7 @@ def test_speed_stretches_audio_and_word_times(client):
 
 
 def test_ws_errors_and_keepalive(client):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         assert ws_request(ws, text=" ")[-1]["status"] == "complete"
         assert "Nobody" in ws_request(ws, text="hi", voice_id="Nobody")[-1]["error"]
         assert ws_request(ws, text="hi", output_format="mp3")[-1]["status"] == "error"
@@ -93,7 +93,7 @@ def test_ws_errors_and_keepalive(client):
 
 def test_ws_prebuffer_merges_first_chunks(client, monkeypatch):
     monkeypatch.setattr(config.settings, "prebuffer_ms", 600)
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         replies = ws_request(ws, text="hello")
     chunks = [r for r in replies if r["status"] == "chunk"]
     assert len(base64.b64decode(chunks[0]["data"]["audio"])) == 2 * 7680 * 2  # two chunks held back
@@ -101,7 +101,7 @@ def test_ws_prebuffer_merges_first_chunks(client, monkeypatch):
 
 
 def test_ws_pipelined_requests_reply_in_order(client):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         for text in ("one", "two", "three"):
             ws.send_json({"text": text, "voice_id": "Ahana", "language": "en"})
         ids, done = [], 0
@@ -114,11 +114,11 @@ def test_ws_pipelined_requests_reply_in_order(client):
 
 
 def test_ws_hangup_cancels_generation(client):
-    with client.websocket_connect("/waves/v1/tts/live") as ws:
+    with client.websocket_connect("/v1/tts/live") as ws:
         ws.send_json({"text": "long", "voice_id": "Ahana", "language": "en"})
         ws.receive_json()  # first chunk, then hang up mid-request
     t0 = time.time()
-    with client.websocket_connect("/waves/v1/tts/live") as ws:  # single worker must be free again
+    with client.websocket_connect("/v1/tts/live") as ws:  # single worker must be free again
         assert ws_request(ws, text="next")[-1]["status"] == "complete"
     assert time.time() - t0 < 0.5  # "long" would take 1 s if it kept running
 
@@ -128,9 +128,9 @@ def test_auth(client, monkeypatch):
     assert client.get("/v1/voices").status_code == 401
     assert client.get("/v1/voices", headers={"Authorization": "Bearer s3cret"}).status_code == 200
     with pytest.raises(Exception):
-        with client.websocket_connect("/waves/v1/tts/live") as ws:
+        with client.websocket_connect("/v1/tts/live") as ws:
             ws.receive_json()
-    with client.websocket_connect("/waves/v1/tts/live", headers={"Authorization": "Bearer s3cret"}) as ws:
+    with client.websocket_connect("/v1/tts/live", headers={"Authorization": "Bearer s3cret"}) as ws:
         assert ws_request(ws, text=" ")[-1]["status"] == "complete"
 
 

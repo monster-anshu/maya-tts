@@ -1,9 +1,9 @@
 [project]
 name = "maya-tts"
 version = "0.1.0"
-description = "Add your description here"
+description = "Maya2 text-to-speech API: streaming WebSocket and OpenAI-style HTTP endpoints in front of maya3.server (NVIDIA GPU) or MLX (Apple Silicon)"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
     "audiotsm>=0.1.2",
     "fastapi>=0.165.0",

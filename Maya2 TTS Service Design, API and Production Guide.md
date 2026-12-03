@@ -4,7 +4,7 @@ Dec 2, 2026 · @Himanshu Gunwant
 
 ## Overview
 
-`maya-tts` is a streaming text-to-speech service for Maya2 whose main interface is a Smallest AI-compatible WebSocket, so pipecat's `SmallestTTSService` uses it unchanged. It has 20 voices, 12 Indian languages (`as bn en gu hi kn ml mr or pa ta te`), voice cloning and inline emotion tags (`[laughs] [sighs] [whispers] [sad] [excited]`).
+`maya-tts` is a streaming text-to-speech service for Maya2 whose main interface is a streaming JSON WebSocket; pipecat's `SmallestTTSService` speaks its message format, so it works as a client unchanged. It has 20 voices, 12 Indian languages (`as bn en gu hi kn ml mr or pa ta te`), voice cloning and inline emotion tags (`[laughs] [sighs] [whispers] [sad] [excited]`).
 
 It serves two builds of one model:
 
@@ -15,7 +15,7 @@ It serves two builds of one model:
 
 The model is a Qwen3-1.7B backbone plus a 555M depth decoder. It predicts 32 Mimi codebooks at 12.5 frames/s (one 80 ms frame per step). Output is 24 kHz mono, sent as signed 16-bit PCM.
 
-**Backend auto-detection.** With `MAYA_BACKEND=auto` (the default), Apple Silicon (`darwin` + `arm64`) uses `mlx`. Every other machine uses `maya3`. On a GPU this service generates nothing itself: it translates the Smallest protocol to `maya3.server`'s WebSocket, which does batching, admission control and cancellation.
+**Backend auto-detection.** With `MAYA_BACKEND=auto` (the default), Apple Silicon (`darwin` + `arm64`) uses `mlx`. Every other machine uses `maya3`. On a GPU this service generates nothing itself: it translates its client protocol to `maya3.server`'s WebSocket, which does batching, admission control and cancellation.
 
 &#91;embedded content: service architecture · 1 client, 1 adapter, 2 backends\]
 
@@ -87,7 +87,7 @@ The first start downloads the 8-bit MLX weights (\~3.3 GB). The server loads and
 | `maya_tts/engine.py` | Shared `Job` type, input checks, backend factory |
 | `maya_tts/maya3_engine.py` | GPU backend: client of maya3.server's WebSocket |
 | `maya_tts/mlx_engine.py` | Apple Silicon backend: in-process MLX on a dedicated thread |
-| `maya_tts/ws.py` | Smallest-compatible WebSocket (pipelined, in-order replies) |
+| `maya_tts/ws.py` | Streaming WebSocket (pipelined, in-order replies) |
 | `maya_tts/http.py` | REST endpoints and the playground |
 | `maya_tts/audio.py` | PCM/WAV encoding, streaming resampler (soxr), word-time estimates |
 | `maya_tts/auth.py` | Optional bearer-token check |
@@ -115,9 +115,9 @@ curl -X POST localhost:8000/v1/audio/speech -H 'Content-Type: application/json' 
 
 On the maya3 backend, cloned voices are registered on the engine (`POST :8080/v1/voices`) and then used by name as `voice` or `voice_id`.
 
-### WebSocket: `WS /waves/v1/tts/live`
+### WebSocket: `WS /v1/tts/live`
 
-It speaks Smallest AI's Waves live-TTS message format.
+One JSON request per text segment; audio comes back as JSON chunks.
 
 | Direction | Message |
 | --- | --- |
@@ -140,7 +140,7 @@ Behaviour:
 ```python
 tts = SmallestTTSService(
     api_key="<MAYA_API_KEY or unused>",
-    url="ws://127.0.0.1:8000/waves/v1/tts/live",
+    url="ws://127.0.0.1:8000/v1/tts/live",
     word_timestamps=True,
     settings=SmallestTTSService.Settings(voice="Ahana", language=Language.HI),
 )
@@ -189,7 +189,7 @@ Their 30-minute soak at 224 seats ran with `--busy-frac 0.6` and had 0 stalls.
 
 ### What this service reuses
 
-The adapter opens one upstream socket per client socket, requests binary frames, maps each Smallest request to a new `context_id`, and sends `cancel` when a client stops early. Admission control, slow-consumer cancel, batching and voice registration all stay in maya3.server.
+The adapter opens one upstream socket per client socket, requests binary frames, maps each client request to a new `context_id`, and sends `cancel` when a client stops early. Admission control, slow-consumer cancel, batching and voice registration all stay in maya3.server.
 
 ## WebSocket jitter: cause and fix
 
@@ -250,12 +250,12 @@ Priya's calls failed with `language must be one of [...]` because the server rec
 | Change | Why |
 | --- | --- |
 | `tts_language=[tts_config.language] if tts_config.language else None` | `tts_language` is an array field: a bare `"en"` was stored as `['e', 'n']`, and the first entry `'e'` was sent. With the default prompt the same bug sent `'h'` for Hindi. It affects every TTS provider in the playground. |
-| Smallest TTS `api_url` set to `ws://127.0.0.1:8000/waves/v1/tts/live` | Points the Smallest integration at the local Maya2 server; the Acefone Smallest URL is kept as a comment. |
-| `default_voice_id="Ahana"` instead of `"aashi"` | `aashi` is a Smallest voice; with the local URL the voice must be a Maya2 voice. |
+| TTS `api_url` set to `ws://127.0.0.1:8000/v1/tts/live` | Points the TTS integration at the local Maya2 server. |
+| `default_voice_id="Ahana"` | The voice must be a Maya2 voice. |
 
-Verified: `VoiceAgentVersions(tts_language='en').tts_language` is `['e', 'n']`, while the list form gives `'en'`. To return to real Smallest, swap the two URLs and set the voice back to `aashi`.
+Verified: `VoiceAgentVersions(tts_language='en').tts_language` is `['e', 'n']`, while the list form gives `'en'`.
 
-`factory/tts.py` needs no change: it builds `SmallestTTSService` with `word_timestamps=True`, and the server now sends estimated word timestamps.
+`factory/tts.py` needs no change: it already sets `word_timestamps=True`, and the server sends estimated word timestamps.
 
 ## Production decisions
 

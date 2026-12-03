@@ -1,6 +1,6 @@
-"""Smallest AI Waves-compatible streaming TTS over WebSocket.
+"""Streaming TTS over WebSocket: WS /v1/tts/live, JSON messages.
 
-Point pipecat's SmallestTTSService at it with url="ws://host:port/waves/v1/tts/live".
+pipecat's SmallestTTSService speaks this message format: point it at url="ws://host:port/v1/tts/live".
 Request:  {"text", "voice_id", "language", "sample_rate", "output_format": "pcm", "word_timestamps"}
 Replies:  {"status": "chunk", "request_id", "data": {"audio": <b64 s16le>}}* then
           {"status": "complete", "request_id"} or {"status": "error", "request_id", "error"}.
@@ -34,7 +34,7 @@ router = APIRouter()
 _TERMINAL = ("complete", "error")
 
 
-@router.websocket("/waves/v1/tts/live")
+@router.websocket("/v1/tts/live")
 async def tts_live(ws: WebSocket):
     if not authorized(ws.headers):
         await ws.close(code=1008, reason="invalid or missing API key")

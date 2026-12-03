@@ -5,14 +5,14 @@ Inference API and web playground for [Maya2](https://huggingface.co/maya-researc
 ## Architecture
 
 ```
-pipecat / clients ──Smallest WS──▶ maya-tts adapter (this repo) ──▶ backend
+pipecat / clients ──WebSocket──▶  maya-tts adapter (this repo) ──▶ backend
                                                                    ├─ Apple Silicon: MLX 8-bit, in-process (dev)
                                                                    └─ NVIDIA GPU:   maya3.server (official engine)
 ```
 
 `MAYA_BACKEND=auto` (the default) picks `mlx` on Apple Silicon and `maya3` everywhere else.
 
-On a GPU, the official `maya3.server` does the heavy lifting, and this service only translates the Smallest protocol to it. `maya3.server` provides:
+On a GPU, the official `maya3.server` does the heavy lifting, and this service only translates its client protocol to it. `maya3.server` provides:
 - continuous batching with CUDA graphs (224 streams per H100 at TTFA p99 ≤ 300 ms with 0 stalls, by Maya Research's measurements);
 - admission control (`--max-pending`, `--queue-deadline-ms`);
 - slow-consumer and hang-up cancellation, and voice registration.
@@ -41,6 +41,39 @@ The adapter keeps no state, so it can run as several processes (`MAYA_WORKERS`).
    ```
 
 On this backend, voices registered with `maya3.server` (`POST :8080/v1/voices`) work as `voice_id`. `/v1/audio/clone` returns 501 here; register the voice instead.
+
+Both processes use Python 3.12.
+
+### Docker
+
+The `Dockerfile` builds two images: `engine` (`maya3.server` on CUDA 12.8, pinned by `MAYA3_REF`) and `api` (this adapter, CPU only, the default target). The api image downloads no model; the engine downloads the weights (~5.6 GB) into `/models` on first start.
+
+```bash
+MAYA_API_KEY=... MAYA_MAX_SEATS=32 docker compose up -d --build   # needs nvidia-container-toolkit
+```
+
+Compose publishes only the adapter (port 8000); the engine stays on the internal network. Building on a Mac for GPU servers needs `--platform linux/amd64`:
+
+```bash
+docker buildx build --platform linux/amd64 --target engine -t <registry>/maya-engine:<tag> --push .
+docker buildx build --platform linux/amd64 -t <registry>/maya-api:<tag> --push .
+```
+
+### Kubernetes
+
+`k8s/` holds one file per component: the engine as a StatefulSet (one GPU and one model-cache PVC per pod, behind the `engine` Service), and the adapter as a Deployment with a PodDisruptionBudget. Set the image names in `engine-statefulset.yaml` and `api-deployment.yaml`, then:
+
+```bash
+kubectl apply -f k8s/namespace.yaml
+kubectl -n maya-tts create secret generic maya-tts --from-literal=MAYA_API_KEY=...
+kubectl apply -f k8s/
+```
+
+The cluster needs the NVIDIA device plugin. Your Ingress must pass WebSockets to the `maya-api` Service.
+
+### RunPod (testing)
+
+No image needed: start a pod from the PyTorch template with CUDA 12.8, clone both repos and run the two steps above in it. Set `HF_HOME=/workspace/hf` so the weights survive restarts, and expose only port 8000.
 
 ## Run on Apple Silicon (development)
 
@@ -74,11 +107,14 @@ maya_tts/config.py       settings from env, backend auto-detection
 maya_tts/engine.py       shared request type, input checks, backend factory
 maya_tts/maya3_engine.py GPU backend: client of maya3.server's WebSocket
 maya_tts/mlx_engine.py   Apple Silicon backend: in-process MLX on a dedicated thread
-maya_tts/ws.py           Smallest-compatible WebSocket endpoint (pipelined, in-order replies)
+maya_tts/ws.py           streaming WebSocket endpoint (pipelined, in-order replies)
 maya_tts/http.py         REST endpoints + playground
 maya_tts/audio.py        PCM/WAV encoding, streaming resampler (soxr), word-time estimates
 maya_tts/auth.py         optional bearer-token check
 static/index.html        playground
+Dockerfile               engine and api images
+docker-compose.yml       engine + api on one GPU host
+k8s/                     Kubernetes manifests
 ```
 
 ## API
@@ -105,14 +141,14 @@ curl -X POST localhost:8000/v1/audio/clone -F input="Hello" -F language=en \
 
 `/v1/audio/speech` fields: `input`, `voice`, `language`, `response_format` (`wav`|`pcm`), `stream`, `normalize`, `speed` (0.5–2.0, default 1.0), and optional `temperature` (0.1–1.5), `top_p` and `top_k`. If you leave them out, the engine's defaults apply.
 
-### WebSocket (Smallest AI Waves-compatible)
+### WebSocket: `WS /v1/tts/live`
 
-`WS /waves/v1/tts/live` uses the same message format as Smallest AI's live TTS API, so pipecat's `SmallestTTSService` can use it unchanged:
+A JSON streaming protocol (below). pipecat's `SmallestTTSService` speaks the same message format, so it works as a client unchanged:
 
 ```python
 tts = SmallestTTSService(
     api_key="unused",
-    url="ws://127.0.0.1:8000/waves/v1/tts/live",
+    url="ws://127.0.0.1:8000/v1/tts/live",
     word_timestamps=True,  # estimated per-word times; see below
     settings=SmallestTTSService.Settings(voice="Ahana", language=Language.HI),
 )

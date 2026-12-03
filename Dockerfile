@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Two images from one file, matching the two processes of the GPU deployment (see README):
 #   engine  maya3.server, the official GPU engine (CUDA 12.8, Python 3.12, torch 2.8.0+cu128)
-#   api     this repo's adapter (CPU only, Python 3.13); the default target
+#   api     this repo's adapter (CPU only, Python 3.12); the default target
 # Build: docker build --target engine -t maya-engine .   and   docker build -t maya-api .
 # Run both together with docker-compose.yml.
 
@@ -49,7 +49,7 @@ CMD ["--ckpt", "maya-research/maya2-native", "--host", "0.0.0.0", "--port", "808
      "--max-seats", "224", "--busy-frac", "0.6", "--ws-max-contexts", "8"]
 
 # ---------- api build ----------
-FROM python:3.13-slim AS api-build
+FROM python:3.12-slim AS api-build
 COPY --from=ghcr.io/astral-sh/uv:0.9.26 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
@@ -61,7 +61,7 @@ COPY maya_tts ./maya_tts
 COPY static ./static
 
 # ---------- api ----------
-FROM python:3.13-slim AS api
+FROM python:3.12-slim AS api
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=api-build --chown=app:app /app /app
 WORKDIR /app
