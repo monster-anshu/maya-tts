@@ -1,0 +1,10 @@
+.git
+.venv
+.pytest_cache
+.tokensave
+**/__pycache__
+*.py[oc]
+tests
+*.md
+Dockerfile
+docker-compose.yml

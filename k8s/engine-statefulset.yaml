@@ -1,0 +1,71 @@
+# maya3.server, one pod per GPU. Each pod gets its own PVC (volumeClaimTemplates) for the
+# Hugging Face cache, so restarts skip the ~5.6 GB weight download.
+# Scale with replicas: every pod needs a free GPU; the "engine" Service spreads adapter connections over them.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: maya-engine
+  namespace: maya-tts
+  labels: { app: maya-engine }
+spec:
+  serviceName: maya-engine-headless
+  replicas: 1
+  podManagementPolicy: Parallel  # pods are independent: no need to start them one by one
+  updateStrategy: { type: RollingUpdate }
+  selector:
+    matchLabels: { app: maya-engine }
+  template:
+    metadata:
+      labels: { app: maya-engine }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000  # "ubuntu" in the image
+        runAsGroup: 1000
+        fsGroup: 1000
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: engine
+          image: registry.example.com/maya-engine:0.1.0
+          # Size --max-seats to GPU memory (engine docs/ENGINE.md): ~16 GB runs 32 seats, an H100 224.
+          args: ["--ckpt", "maya-research/maya2-native", "--host", "0.0.0.0", "--port", "8080",
+                 "--max-seats", "224", "--busy-frac", "0.6", "--ws-max-contexts", "8"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef: { name: maya-tts, key: HF_TOKEN, optional: true }
+          resources:
+            requests: { cpu: "4", memory: 16Gi, nvidia.com/gpu: 1 }
+            limits: { memory: 32Gi, nvidia.com/gpu: 1 }
+          # First start downloads the weights and captures CUDA graphs: allow up to 20 min.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 120
+          # 503 while loading or not ready: take the pod out of the Service without restarting it.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 4
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          volumeMounts:
+            - { name: models, mountPath: /models }
+            - { name: dshm, mountPath: /dev/shm }
+      volumes:
+        - name: dshm
+          emptyDir: { medium: Memory, sizeLimit: 2Gi }
+  volumeClaimTemplates:
+    - metadata:
+        name: models
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 20Gi

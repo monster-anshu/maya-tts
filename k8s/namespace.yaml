@@ -1,0 +1,8 @@
+# Apply the namespace first (kubectl applies a directory in alphabetical order):
+#   kubectl apply -f k8s/namespace.yaml
+#   kubectl -n maya-tts create secret generic maya-tts --from-literal=MAYA_API_KEY=... [--from-literal=HF_TOKEN=...]
+#   kubectl apply -f k8s/
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: maya-tts

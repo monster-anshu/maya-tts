@@ -1,0 +1,23 @@
+# Headless Service that governs the StatefulSet (stable pod DNS: maya-engine-0.maya-engine-headless).
+apiVersion: v1
+kind: Service
+metadata:
+  name: maya-engine-headless
+  namespace: maya-tts
+spec:
+  clusterIP: None
+  selector: { app: maya-engine }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# What the adapter connects to: its default MAYA3_URL is ws://engine:8080/v1/tts/stream.
+apiVersion: v1
+kind: Service
+metadata:
+  name: engine
+  namespace: maya-tts
+spec:
+  type: ClusterIP
+  selector: { app: maya-engine }
+  ports:
+    - { name: http, port: 8080, targetPort: http }

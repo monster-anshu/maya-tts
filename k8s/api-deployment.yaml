@@ -1,0 +1,55 @@
+# The adapter (this repo). Stateless, CPU only; it downloads no model.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: maya-api
+  namespace: maya-tts
+  labels: { app: maya-api }
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app: maya-api }
+  template:
+    metadata:
+      labels: { app: maya-api }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: registry.example.com/maya-api:0.1.0
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - { name: MAYA3_URL, value: "ws://engine:8080/v1/tts/stream" }
+            - { name: MAYA_WORKERS, value: "4" }
+            - { name: MAYA_MAX_INFLIGHT, value: "4" }  # keep <= engine --ws-max-contexts
+            - name: MAYA_API_KEY
+              valueFrom:
+                secretKeyRef: { name: maya-tts, key: MAYA_API_KEY }
+          resources:
+            requests: { cpu: 500m, memory: 512Mi }
+            limits: { cpu: "2", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          # /health is 503 while the engine is down: stop routing here, but don't restart.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 4
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

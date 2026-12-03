@@ -1,0 +1,42 @@
+# GPU deployment: maya3.server on the GPU, the adapter in front of it.
+# Needs the NVIDIA driver (CUDA 12.8+) and nvidia-container-toolkit on the host.
+#   MAYA_API_KEY=... docker compose up -d --build
+services:
+  engine:
+    build: { context: ., target: engine }
+    image: maya-engine
+    restart: unless-stopped
+    # No ports published: the engine has no auth and is reachable only from the adapter.
+    # Size --max-seats to GPU memory (engine docs/ENGINE.md): ~16 GB runs 32 seats, an H100 224.
+    command: ["--ckpt", "maya-research/maya2-native", "--host", "0.0.0.0", "--port", "8080",
+              "--max-seats", "${MAYA_MAX_SEATS:-224}", "--busy-frac", "0.6", "--ws-max-contexts", "8"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hf-cache:/models
+    shm_size: 2gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  api:
+    build: { context: ., target: api }
+    image: maya-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      MAYA3_URL: ws://engine:8080/v1/tts/stream
+      MAYA_API_KEY: ${MAYA_API_KEY:?set MAYA_API_KEY}
+      MAYA_WORKERS: ${MAYA_WORKERS:-4}
+      MAYA_MAX_INFLIGHT: ${MAYA_MAX_INFLIGHT:-4}  # keep <= engine --ws-max-contexts
+    depends_on:
+      engine:
+        condition: service_healthy
+
+volumes:
+  hf-cache:
