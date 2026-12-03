@@ -69,6 +69,16 @@ def test_ws_stream_resample_and_word_timestamps(client):
     assert abs(pcm_seconds(replies, 16000) - 1.6) < 0.01  # 5 x 0.32 s, resampler fully flushed
 
 
+def test_speed_stretches_audio_and_word_times(client):
+    with client.websocket_connect("/waves/v1/tts/live") as ws:
+        replies = ws_request(ws, text="Hello there friend", sample_rate=16000, speed=1.6, word_timestamps=True)
+        assert ws_request(ws, text="hi", speed=3)[-1]["error"] == "speed must be 0.5-2.0"
+    assert abs(pcm_seconds(replies, 16000) - 1.0) < 0.05  # 1.6 s of audio at 1.6x
+    assert replies[-2]["data"]["end"] <= 1.0
+    r = client.post("/v1/audio/speech", json={"input": "hello", "response_format": "pcm", "speed": 0.8})
+    assert abs(len(r.content) / 2 / 24000 - 2.0) < 0.05  # 1.6 s at 0.8x
+
+
 def test_ws_errors_and_keepalive(client):
     with client.websocket_connect("/waves/v1/tts/live") as ws:
         assert ws_request(ws, text=" ")[-1]["status"] == "complete"

@@ -103,7 +103,7 @@ curl -X POST localhost:8000/v1/audio/clone -F input="Hello" -F language=en \
   -F ref_audio=@ref.wav -F ref_text="exact transcript" -F ref_language=en -o clone.wav
 ```
 
-`/v1/audio/speech` fields: `input`, `voice`, `language`, `response_format` (`wav`|`pcm`), `stream`, `normalize`, and optional `temperature` (0.1–1.5), `top_p` and `top_k`. If you leave them out, the engine's defaults apply.
+`/v1/audio/speech` fields: `input`, `voice`, `language`, `response_format` (`wav`|`pcm`), `stream`, `normalize`, `speed` (0.5–2.0, default 1.0), and optional `temperature` (0.1–1.5), `top_p` and `top_k`. If you leave them out, the engine's defaults apply.
 
 ### WebSocket (Smallest AI Waves-compatible)
 
@@ -118,7 +118,8 @@ tts = SmallestTTSService(
 )
 ```
 
-- Request: `{"text", "voice_id", "language", "sample_rate", "output_format": "pcm", "word_timestamps"}`. The server ignores `model`, `speed` and `session_id`.
+- Request: `{"text", "voice_id", "language", "sample_rate", "output_format": "pcm", "word_timestamps", "speed"}`. The server ignores `model` and `session_id`.
+- `speed` (0.5–2.0) changes tempo with a pitch-preserving WSOLA time-stretch (audiotsm), since Maya2 has no native speed control. At 1.0 the stretch is skipped entirely, so it adds no cost.
 - Replies: one or more `{"status":"chunk","request_id","data":{"audio":"<base64 s16le>"}}`, then `{"status":"complete","request_id"}`. On failure it sends `{"status":"error","request_id","error"}` instead.
 - With `word_timestamps: true`, `{"status":"word_timestamp","request_id","data":{"word","start","end"}}` messages (in seconds) arrive after the chunks and before `complete`. They are estimates: the audio length is split across the words by character count.
 - Audio is resampled from 24 kHz to `sample_rate` (8000–48000) with a streaming resampler, so chunk boundaries don't click.

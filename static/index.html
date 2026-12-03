@@ -72,6 +72,7 @@
       <div><label for="topp">Top-p <span id="toppv">1</span></label><input type="range" id="topp" min="0.05" max="1" step="0.05" value="1"></div>
       <div><label for="topk">Top-k <span id="topkv">64</span></label><input type="range" id="topk" min="1" max="256" step="1" value="64"></div>
     </div>
+    <div data-for="tts"><label for="speed">Speed <span id="speedv">1</span>×</label><input type="range" id="speed" min="0.5" max="2" step="0.05" value="1"></div>
 
     <label><input type="checkbox" id="norm" checked> Normalize text (numbers, dates…)</label>
     <button class="go" id="go">Generate</button>
@@ -103,7 +104,7 @@ $("tags").onclick = e => {
   t.setRangeText(" " + e.target.textContent + " ", p, t.selectionEnd, "end");
   t.focus();
 };
-for (const id of ["temp", "topp", "topk"]) $(id).oninput = () => $(id + "v").textContent = $(id).value;
+for (const id of ["temp", "topp", "topk", "speed"]) $(id).oninput = () => $(id + "v").textContent = $(id).value;
 
 document.querySelector(".tabs").onclick = e => {
   if (!e.target.dataset.tab) return;
@@ -121,7 +122,7 @@ $("form").onsubmit = async e => {
       method: "POST", headers: {"Content-Type": "application/json", ...auth},
       body: JSON.stringify({
         input: $("text").value, voice: $("voice").value, language: $("lang").value,
-        normalize: $("norm").checked, temperature: +$("temp").value, top_p: +$("topp").value, top_k: +$("topk").value,
+        normalize: $("norm").checked, temperature: +$("temp").value, top_p: +$("topp").value, top_k: +$("topk").value, speed: +$("speed").value,
       }),
     });
   } else {

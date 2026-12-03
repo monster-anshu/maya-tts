@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .audio import SAMPLE_RATE, to_pcm16, to_wav
+from .audio import SAMPLE_RATE, Stretcher, to_pcm16, to_wav
 from .auth import require_auth
 from .config import settings
 from .engine import EMOTION_TAGS, LANGUAGES, VOICES, InvalidRequest, Job, Unavailable, validate
@@ -25,6 +25,7 @@ class SpeechRequest(BaseModel):
     response_format: str = Field("wav", pattern="^(wav|pcm)$")
     stream: bool = False  # true: chunked raw s16le PCM, 24 kHz mono
     normalize: bool = True
+    speed: float = Field(1.0, ge=0.5, le=2.0)  # pitch-preserving time-stretch; 1.0 = no processing
     # optional sampling overrides; unset = engine defaults
     temperature: float | None = Field(None, ge=0.1, le=1.5)
     top_p: float | None = Field(None, gt=0, le=1)
@@ -47,14 +48,16 @@ def voices():
     return {"voices": VOICES, "languages": LANGUAGES, "emotion_tags": EMOTION_TAGS, "sample_rate": SAMPLE_RATE}
 
 
-async def _render(request: Request, job: Job, fmt: str):
+async def _render(request: Request, job: Job, fmt: str, speed: float = 1.0):
     engine = request.app.state.engine
     if job.stream:
         # shortcut: errors after the 200 header just end the stream; check input first, as speech() does.
         async def pcm():
             async with engine.session() as session:
+                stretch = Stretcher(speed)
                 async for chunk in session.synthesize(job):
-                    yield to_pcm16(chunk)
+                    yield to_pcm16(stretch(chunk))
+                yield to_pcm16(stretch(np.zeros(0, np.float32), last=True))
         return StreamingResponse(pcm(), media_type="audio/pcm", headers={"X-Sample-Rate": str(SAMPLE_RATE)})
     try:
         async with engine.session() as session:
@@ -63,6 +66,7 @@ async def _render(request: Request, job: Job, fmt: str):
         raise HTTPException(400, str(e)) from e
     except Unavailable as e:
         raise HTTPException(503, str(e)) from e
+    audio = Stretcher(speed)(audio, last=True)
     if fmt == "pcm":
         return Response(to_pcm16(audio), media_type="audio/pcm")
     return Response(to_wav(audio), media_type="audio/wav")
@@ -81,7 +85,7 @@ async def speech(req: SpeechRequest, request: Request):
     sampling = {k: v for k, v in dict(temperature=req.temperature, top_p=req.top_p, top_k=req.top_k).items()
                 if v is not None}  # unset: engine defaults
     job = Job(req.input, req.language, voice, normalize=req.normalize, stream=req.stream, sampling=sampling)
-    return await _render(request, job, req.response_format)
+    return await _render(request, job, req.response_format, req.speed)
 
 
 @api.post("/v1/audio/clone")

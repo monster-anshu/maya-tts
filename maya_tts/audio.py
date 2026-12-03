@@ -5,6 +5,8 @@ import io
 import numpy as np
 import soundfile as sf
 import soxr
+from audiotsm import wsola
+from audiotsm.io.array import ArrayReader, ArrayWriter
 
 SAMPLE_RATE = 24000
 
@@ -30,6 +32,26 @@ class Resampler:
         if self._stream is None:
             return chunk
         return self._stream.resample_chunk(chunk.astype(np.float32), last=last)
+
+
+class Stretcher:
+    """Stateful pitch-preserving tempo change (WSOLA). speed 1.0 is a passthrough with no cost."""
+
+    def __init__(self, speed: float = 1.0):
+        self._tsm = wsola(1, speed=speed) if speed != 1.0 else None
+
+    def __call__(self, chunk: np.ndarray, last: bool = False) -> np.ndarray:
+        if self._tsm is None:
+            return chunk
+        out = ArrayWriter(1)
+        if last:  # pad two frames so flush emits the tail instead of dropping it
+            chunk = np.concatenate([chunk, np.zeros(2048, np.float32)])
+        self._tsm.run(ArrayReader(chunk.astype(np.float32)[None]), out, flush=False)
+        if last:
+            done = False
+            while not done:
+                _, done = self._tsm.flush_to(out)
+        return out.data[0].astype(np.float32)
 
 
 def estimate_word_times(text: str, duration: float) -> list[tuple[str, float, float]]:
